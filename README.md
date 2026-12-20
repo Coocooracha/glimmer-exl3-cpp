@@ -48,7 +48,7 @@ Use `--check` to check metadata and build files without loading the model. Stop 
 |---|---:|---:|---:|---|
 | `16gb` (default) | 262,144 | 15 | 512 | Q6 / Q8 |
 | `compact` | 32,768 | 7 | 256 | Q6 / Q8 |
-| `compact --draft 0` | 32,768 | Off | 256 | Q6 / â€” |
+| `compact --draft 0` | 32,768 | Off | 256 | Q6 / Off |
 
 Each profile keeps the vision tower in RAM between uses, enables FP32 on the final vision MLP, and reserves a 4 GiB RAM prompt cache plus 1 GiB of media cache. Explicit flags override profiles. Use `--help` for context, KV, vision, draft, port and reasoning controls. `--engine reference` skips the native scheduling, target and pointer hooks while retaining the selected EXL3 backend.
 

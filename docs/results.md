@@ -23,7 +23,7 @@ The host, C++ HTTP module, target, verification, paired normalization and QKV CU
 
 ## Synthetic tests
 
-For each configuration, a fresh server received one arithmetic prompt, two four-second videos in opposite color order and an exact replay of the first video. The color clips use 384 Ã— 224 H.264 at eight source fps and two sampled fps. Timings are client wall seconds including vision, generation and streaming. Each cell is one observation. Prompt length and reasoning can affect latency.
+For each configuration, a fresh server received one arithmetic prompt, two four-second videos in opposite color order and an exact replay of the first video. The color clips use 384 × 224 H.264 at eight source fps and two sampled fps. Timings are client wall seconds including vision, generation and streaming. Each cell is one observation. Prompt length and reasoning can affect latency.
 
 | Profile | First order | Reversed | Replay | Board memory |
 |---|---:|---:|---:|---|

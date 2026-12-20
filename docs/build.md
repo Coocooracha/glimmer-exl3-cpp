@@ -30,7 +30,7 @@ Both paths apply the Glimmer video patch and prepare TabbyAPI. Release mode uses
 
 The preparer downloads only upstream code and the optional wheel listed in [sources.json](../sources.json). It verifies the downloads and patched files. It does not install checkpoints. Repeat with `--offline` to use cached downloads. Keep generated files under `.work/` private.
 
-## Windows x64 â€“ PowerShell
+## Windows x64 – PowerShell
 
 Open the x64 Native Tools prompt and start PowerShell, or let `build.cmd` find VS 2022 with vswhere. Set `CUDA_PATH` to your CUDA 12.8 installation if multiple toolkits are installed.
 
@@ -52,7 +52,7 @@ $env:MAX_JOBS = '2'
 
 If the venv lives elsewhere, set `GLIMMER_VENV` to its absolute directory and point `$py` at its Scripts interpreter. The Windows host loads python312.dll from the home in pyvenv.cfg. A Windows CPython 3.13 wheel alone does not change this host requirement.
 
-## Linux x86-64 â€“ Bash
+## Linux x86-64 – Bash
 
 Use a Python installation with its matching development package. For example, when using the distribution's Python on Ubuntu, install `build-essential python3-dev git ffmpeg` alongside the CUDA toolkit and uv. The following example uses the distribution interpreter. Check that it is 3.12 or 3.13 first.
 
@@ -92,4 +92,4 @@ Use the same platform setup and replace `--backend release` with `--backend src`
 3. `tests/backend_smoke.py` checks the chosen EXL3 binary, Glimmer architecture, native round hook, Tabby request type, EXL3 CUDA RMSNorm and decoded frame order using two synthetic clips. `tests/video_units.py` checks temporal patch layout and pooling on CPU.
 4. Follow [running and testing models](usage.md) for inference. A weight-free test cannot demonstrate model fit, token throughput or answer quality.
 
-**Missing Python.h or libpython** â€” install the development files for the selected interpreter. **Wrong CUDA version** â€” compare `nvcc --version` with `python -c "import torch; print(torch.version.cuda)"`. **No kernel image** â€” verify device capability and the architectures supported by the toolkit, PyTorch and EXL3. **Patch or hash mismatch** â€” verify the checkout and inspect the cached download. Keep verification enabled.
+**Missing Python.h or libpython** — install the development files for the selected interpreter. **Wrong CUDA version** — compare `nvcc --version` with `python -c "import torch; print(torch.version.cuda)"`. **No kernel image** — verify device capability and the architectures supported by the toolkit, PyTorch and EXL3. **Patch or hash mismatch** — verify the checkout and inspect the cached download. Keep verification enabled.
