@@ -7,7 +7,26 @@ Local CUDA inference for **Muse Glimmer 1.5 30B** with EXL3 weights, DFlash2 and
 
 **[Build on Windows or Linux](docs/build.md)** · **[Run the server and video client](docs/usage.md)** · **[Test coverage and memory measurements](docs/results.md)**
 
+> [!IMPORTANT]
+> **RTX 50 series (Blackwell, SM120) — use `--backend src`.** This is the build used for the RTX 5070 Ti performance results. Follow the [Windows and Linux build instructions](docs/build.md) and keep the default `--engine native`.
+
 The executable embeds CPython. C++ and CUDA handle the HTTP bridge, eligible target and verification loops, fused normalization and projection pointer tables. ExLlamaV3, PyTorch and TabbyAPI provide the model, vision, scheduling, sampling and tool parsing. See [how inference works](docs/architecture.md).
+
+## Choose a build
+
+| Feature | Source (`--backend src`) | Release (`--backend release`) |
+|---|:---:|:---:|
+| Blackwell M16 GEMM kernels | Yes | No |
+| CUDA QKV pointer tables | Yes | No |
+| Native C++ target loop | Yes | No |
+| Native DFlash2 verification | Yes | Yes |
+| Native temporal video | Yes | Yes |
+
+The table shows the default native engine with one visible SM120 GPU, a compatible DFlash2 assistant and vision enabled. The C++ target loop runs on eligible verification rounds. Other cases fall back to EXL3.
+
+[dev-gvs](https://github.com/dev-gvs) developed the Blackwell M16 GEMM kernels in [ExLlamaV3 PR #817](https://github.com/turboderp-org/exllamav3/pull/817). The source build fetches [the pinned revision](https://github.com/dev-gvs/exllamav3/commit/7304fe3df2c7d61881d5774115d79545abb439ce). For other GPUs or a shorter build, `--backend release` uses the official EXL3 1.7.5 wheel and compiles the project's native modules locally.
+
+Windows on SM120 has passed streamed model tests. Linux on SM75 has passed native module, CUDA, EXL3, HTTP and decoder checks without weights. **12 GiB remains a development target.** See [source provenance](docs/sources.md).
 
 ## Checkpoints
 
@@ -22,13 +41,6 @@ Choose one target. Add a DFlash2 assistant for speculative decoding.
 | DFlash2 assistants | [aktor-lab 4.0 bpw mixed](https://huggingface.co/aktor-lab/Muse-Glimmer-1.5-30B-assistant-EXL3-4.0bpw-mixed) · [Honkware 3.0 bpw](https://huggingface.co/Honkware/Muse-Glimmer-1.5-30B-assistant-exl3-3.0bpw) |
 
 The Windows tests used OpenUncensored 3.0 bpw and the 4.0 bpw mixed assistant. See [model sizes, credits and pinned download commands](docs/models.md).
-
-## Choose a build
-
-- **Release backend** uses the official EXL3 1.7.5 wheel with the Glimmer video changes. The host and project modules still compile locally. Use this path to get started.
-- **Source backend** builds pinned EXL3 development sources with the SM120 optimizations. Use this path to reproduce the original 16 GB configuration.
-
-Windows on SM120 has passed streamed model tests. Linux on SM75 has passed native module, CUDA, EXL3, HTTP and decoder checks without weights. **12 GiB remains a development target.** See [source provenance](docs/sources.md).
 
 ## Run after building
 
