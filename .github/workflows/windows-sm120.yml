@@ -15,24 +15,135 @@ jobs:
           ref: 04113b912328e2f0ce182750cb45cc2c0e1572ed
           persist-credentials: false
 
-      - name: Install CUDA 12.8.1
-        uses: Jimver/cuda-toolkit@b8bf9c6c28f8a92fbb04dcfcaee872e60c57462d # v0.2.36
-        with:
-          cuda: "12.8.1"
-          method: network
-          sub-packages: '["nvcc", "cudart", "crt", "nvvm", "cublas_dev", "curand_dev", "cusolver_dev", "cusparse_dev", "nvrtc_dev", "nvtx"]'
-          use-github-cache: true
-
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.12"
+
+      - name: Install CUDA 12.8.1 (SHA-256 verified redistrib archives)
+        shell: pwsh
+        timeout-minutes: 30
+        run: |
+          $ErrorActionPreference = "Stop"
+          $cudaPy = @'
+          import hashlib, json, os, pathlib, shutil, subprocess, time, urllib.request, zipfile
+
+          RELEASES_URL = "https://developer.download.nvidia.com/compute/cuda/redist/redistrib_12.8.1.json"
+          BASE_URL = "https://developer.download.nvidia.com/compute/cuda/redist/"
+          PACKAGES = [
+              "cuda_cudart",
+              "cuda_nvcc",
+              "cuda_nvrtc",
+              "libcublas",
+              "cuda_nvtx",
+              "cuda_profiler_api",
+              "visual_studio_integration",
+              "cuda_nvprof",
+              "cuda_cccl",
+              "libcusparse",
+              "libcusolver",
+              "libcurand",
+              "libcufft",
+          ]
+          CUDA_ROOT = pathlib.Path(r"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8").resolve()
+          DL_DIR = pathlib.Path(os.environ["RUNNER_TEMP"]) / "cuda-dl"
+          CUDA_ROOT.mkdir(parents=True, exist_ok=True)
+          DL_DIR.mkdir(parents=True, exist_ok=True)
+
+          def sha256_file(path):
+              with path.open("rb") as f:
+                  return hashlib.file_digest(f, "sha256").hexdigest().lower()
+
+          with urllib.request.urlopen(RELEASES_URL, timeout=60) as resp:
+              manifest = json.loads(resp.read().decode("utf-8"))
+
+          for pkg in PACKAGES:
+              entry = manifest.get(pkg, {}).get("windows-x86_64")
+              if not entry:
+                  raise RuntimeError(f"Missing windows-x86_64 entry for {pkg}")
+              rel = entry["relative_path"]
+              expected = entry["sha256"].lower()
+              url = BASE_URL + rel
+              zip_path = DL_DIR / pathlib.PurePosixPath(rel).name
+              for attempt in range(1, 6):
+                  print(f"[{pkg}] downloading {rel} (attempt {attempt}/5)", flush=True)
+                  try:
+                      subprocess.run(
+                          [
+                              "curl.exe",
+                              "-fL",
+                              "--retry", "5",
+                              "--retry-delay", "5",
+                              "--retry-all-errors",
+                              "-o", str(zip_path),
+                              url,
+                          ],
+                          check=True,
+                      )
+                      actual = sha256_file(zip_path)
+                      if actual != expected:
+                          raise ValueError(f"SHA-256 mismatch for {pkg}: got {actual}, expected {expected}")
+                      with zipfile.ZipFile(zip_path, "r") as z:
+                          if z.testzip() is not None:
+                              raise ValueError(f"Corrupt zip archive for {pkg}")
+                      break
+                  except Exception as exc:
+                      print(f"[{pkg}] attempt {attempt} failed: {exc}", flush=True)
+                      zip_path.unlink(missing_ok=True)
+                      if attempt == 5:
+                          raise
+                      time.sleep(min(60, 5 * attempt))
+              print(f"[{pkg}] SHA-256 verified, extracting", flush=True)
+              with zipfile.ZipFile(zip_path, "r") as z:
+                  for info in z.infolist():
+                      if info.is_dir():
+                          continue
+                      parts = pathlib.PurePosixPath(info.filename).parts[1:]
+                      if not parts:
+                          continue
+                      if any(part in (".", "..") or "\\" in part or ":" in part for part in parts):
+                          raise ValueError(f"Unexpected path in {pkg}: {info.filename}")
+                      dest = CUDA_ROOT.joinpath(*parts)
+                      if not dest.resolve().is_relative_to(CUDA_ROOT):
+                          raise ValueError(f"Path escapes CUDA root in {pkg}: {info.filename}")
+                      dest.parent.mkdir(parents=True, exist_ok=True)
+                      with z.open(info, "r") as src, dest.open("wb") as out:
+                          shutil.copyfileobj(src, out)
+              zip_path.unlink(missing_ok=True)
+
+          shutil.rmtree(DL_DIR, ignore_errors=True)
+
+          required_exact = [
+              "bin/nvcc.exe",
+              "lib/x64/cublas.lib",
+              "lib/x64/cublasLt.lib",
+              "include/crt/host_defines.h",
+              "nvvm/libdevice/libdevice.10.bc",
+          ]
+          for rel in required_exact:
+              p = CUDA_ROOT / rel
+              if not p.is_file():
+                  raise FileNotFoundError(f"Missing required CUDA file: {p}")
+          if not list((CUDA_ROOT / "bin").glob("nvrtc64_*.dll")):
+              raise FileNotFoundError(f"Missing required CUDA file: {CUDA_ROOT / 'bin' / 'nvrtc64_*.dll'}")
+          print(f"CUDA 12.8.1 verified at {CUDA_ROOT}", flush=True)
+          '@
+          $script = Join-Path $env:RUNNER_TEMP "install_cuda.py"
+          $cudaPy | Set-Content -Path $script -Encoding utf8
+          python -B $script
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item -Force -ErrorAction SilentlyContinue $script
+          "CUDA_PATH=C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "CUDA_PATH_V12_8=C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\libnvvp" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
       - name: Create venv and install pinned dependencies
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           python -m pip install uv==0.12.19
-          uv venv --python 3.12 .venv
+          $sysPy = (Get-Command python).Source
+          uv venv --python $sysPy .venv
           $py = '.\.venv\Scripts\python.exe'
           & $py -c "import sys; print(sys.version)"
           uv pip install --python $py torch==2.10.0 --index-url https://download.pytorch.org/whl/cu128
@@ -144,6 +255,18 @@ jobs:
           with zipfile.ZipFile(out, 'r') as z:
               bad = z.testzip()
               assert bad is None, f'Bad zip entry: {bad}'
+              names = set(z.namelist())
+              for req in (
+                  'glimmer-exl3-cpp.exe',
+                  'native/glimmer_qkv.dll',
+                  'native/glimmer_qkv.sha256',
+                  'native/glimmer_round.pyd',
+                  'native/glimmer_http.pyd',
+                  '.work/backend',
+              ):
+                  assert req in names, f'Missing required packaged file: {req}'
+              assert any(n.startswith('native/glimmer_loop') and n.endswith('.pyd') for n in names), 'Missing native/glimmer_loop*.pyd'
+              assert any(n.startswith('.work/src/exllamav3_ext') and n.endswith('.pyd') for n in names), 'Missing .work/src/exllamav3_ext*.pyd'
               print(f'Packaged {len(z.namelist())} entries into {out.name} ({out.stat().st_size} bytes)')
           '@
           $packPy | Set-Content -Path dist_pack.py -Encoding utf8
