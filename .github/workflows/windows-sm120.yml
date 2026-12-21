@@ -1,0 +1,166 @@
+name: Glimmer EXL3 Windows SM120
+"on":
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: glimmer-exl3-sm120
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: snirjhar-colab/glimmer-exl3-cpp
+          ref: 04113b912328e2f0ce182750cb45cc2c0e1572ed
+          persist-credentials: false
+
+      - name: Install CUDA 12.8.1
+        uses: Jimver/cuda-toolkit@b8bf9c6c28f8a92fbb04dcfcaee872e60c57462d # v0.2.36
+        with:
+          cuda: "12.8.1"
+          method: network
+          sub-packages: '["nvcc", "cudart", "crt", "nvvm", "cublas_dev", "curand_dev", "cusolver_dev", "cusparse_dev", "nvrtc_dev", "nvtx"]'
+          use-github-cache: true
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+
+      - name: Create venv and install pinned dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python -m pip install uv==0.12.19
+          uv venv --python 3.12 .venv
+          $py = '.\.venv\Scripts\python.exe'
+          & $py -c "import sys; print(sys.version)"
+          uv pip install --python $py torch==2.10.0 --index-url https://download.pytorch.org/whl/cu128
+          uv pip install --python $py -r requirements-win.txt
+
+      - name: Prepare hash-verified sources (src backend)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          .\.venv\Scripts\python.exe -B tools\prepare.py --backend src
+
+      - name: Build native modules and PR817 EXL3 extension (SM120)
+        shell: pwsh
+        env:
+          TORCH_CUDA_ARCH_LIST: "12.0"
+          MAX_JOBS: "2"
+        run: |
+          $ErrorActionPreference = "Stop"
+          Write-Host "CUDA_PATH=$env:CUDA_PATH"
+          & "$env:CUDA_PATH\bin\nvcc.exe" --version
+          .\build.cmd
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify executable version and CPU video unit tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ver = .\glimmer-exl3-cpp.exe --version 2>&1 | Out-String
+          Write-Host $ver
+          if ($ver -notmatch 'PR817' -or $ver -notmatch '3\.12') {
+            throw "Unexpected --version output: $ver"
+          }
+          .\.venv\Scripts\python.exe -B tests\video_units.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Inspect DLL dependents, record versions, package and hash
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          "04113b912328e2f0ce182750cb45cc2c0e1572ed" | Set-Content -NoNewline dist\source.txt -Encoding ascii
+          $lines = @()
+          $lines += "=== NVCC ==="
+          $lines += (& "$env:CUDA_PATH\bin\nvcc.exe" --version 2>&1)
+          $lines += "=== PYTHON ==="
+          $lines += (.\.venv\Scripts\python.exe -V 2>&1)
+          $lines += "=== TORCH ==="
+          $lines += (.\.venv\Scripts\python.exe -c "import torch; print(torch.__version__, torch.version.cuda)" 2>&1)
+          $lines += "=== PIP FREEZE ==="
+          $lines += (uv pip freeze --python .\.venv\Scripts\python.exe 2>&1)
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -version 17 -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if ($vs) {
+            $lines += "=== MSVC PATH ==="
+            $lines += $vs
+            $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($dumpbin) {
+              $bins = @("glimmer-exl3-cpp.exe", "native\glimmer_qkv.dll")
+              $bins += (Get-ChildItem native\glimmer_*.pyd | ForEach-Object { $_.FullName })
+              $bins += (Get-ChildItem .work\src\exllamav3_ext*.pyd | ForEach-Object { $_.FullName })
+              foreach ($b in $bins) {
+                $lines += "=== DUMPBIN: $b ==="
+                $lines += (& $dumpbin.FullName /dependents $b 2>&1)
+              }
+            }
+          }
+          $lines | Set-Content dist\versions.txt -Encoding utf8
+
+          $packPy = @'
+          import zipfile, pathlib
+          root = pathlib.Path('.').resolve()
+          out = root / 'dist' / 'glimmer-exl3-cpp-win-sm120-04113b91.zip'
+          skip_dirs = {'obj', 'build', '__pycache__', 'logs', '.pytest_cache'}
+          skip_files = {'api_tokens.yml', 'config.yml', 'instance.lock'}
+          with zipfile.ZipFile(out, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+              seen = set()
+              def add_file(p):
+                  if p.is_file():
+                      arc = p.relative_to(root).as_posix()
+                      if arc not in seen:
+                          z.write(p, arc)
+                          seen.add(arc)
+              for top in ['glimmer-exl3-cpp.exe', 'sources.json', 'requirements-win.txt', 'LICENSE']:
+                  add_file(root / top)
+              for dname in ['scripts', 'overlay', 'patches', 'tests', 'licenses']:
+                  d = root / dname
+                  if d.is_dir():
+                      for p in sorted(d.rglob('*')):
+                          if p.is_file() and not any(part in skip_dirs for part in p.parts):
+                              add_file(p)
+              for p in sorted((root / 'native').iterdir()):
+                  if p.is_file() and p.suffix.lower() in ('.pyd', '.dll', '.sha256'):
+                      add_file(p)
+              add_file(root / '.work' / 'backend')
+              src_dir = root / '.work' / 'src'
+              for p in sorted(src_dir.glob('exllamav3_ext*.pyd')):
+                  add_file(p)
+              for p in sorted((src_dir / 'exllamav3').rglob('*')):
+                  if p.is_file() and not any(part in skip_dirs for part in p.parts):
+                      add_file(p)
+              tabby_dir = root / '.work' / 'tabby'
+              for p in sorted(tabby_dir.rglob('*')):
+                  if p.is_file() and p.name not in skip_files and not p.name.endswith('.log') and not any(part in skip_dirs for part in p.parts):
+                      add_file(p)
+              for sub in ('logs', 'loras', 'models', 'sampler_overrides', 'templates'):
+                  arc_dir = f'.work/tabby/{sub}/'
+                  if arc_dir not in seen:
+                      z.writestr(zipfile.ZipInfo(arc_dir), b'')
+                      seen.add(arc_dir)
+          with zipfile.ZipFile(out, 'r') as z:
+              bad = z.testzip()
+              assert bad is None, f'Bad zip entry: {bad}'
+              print(f'Packaged {len(z.namelist())} entries into {out.name} ({out.stat().st_size} bytes)')
+          '@
+          $packPy | Set-Content -Path dist_pack.py -Encoding utf8
+          .\.venv\Scripts\python.exe -B dist_pack.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $sums = @()
+          foreach ($f in Get-ChildItem dist -File | Sort-Object Name) {
+            $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
+            $sums += "$h  $($f.Name)"
+          }
+          $sums | Set-Content dist\SHA256SUMS.txt -Encoding ascii
+          Get-Content dist\SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: glimmer-exl3-cpp-win-sm120-04113b91
+          path: dist/*
+          retention-days: 3
+          if-no-files-found: error
